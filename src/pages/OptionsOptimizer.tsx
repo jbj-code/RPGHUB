@@ -327,13 +327,28 @@ function getMaturitySortValue(r: RankedResult): number {
   return Number.isFinite(t) ? t : 0;
 }
 
+/** Put/Call plus write vs buy (sell vs long) — used in the Type column, not open/close. */
+function describeOptionSide(optionSide: OptionSide): {
+  putCall: "Put" | "Call";
+  side: "Write" | "Buy";
+  isWrite: boolean;
+} {
+  const isWrite = optionSide.includes("SELL");
+  return {
+    putCall: optionSide.startsWith("PUT") ? "Put" : "Call",
+    side: isWrite ? "Write" : "Buy",
+    isWrite,
+  };
+}
+
 export function formatRankedRowForCopy(r: RankedResult): string {
+  const { putCall, side } = describeOptionSide(r.trade.optionSide);
   const values: string[] = [
     String(r.rank),
     r.ticker,
     r.trade.maturity,
     String(r.trade.daysToMaturity),
-    r.trade.optionSide.startsWith("PUT") ? "Put" : "Call",
+    `${putCall} ${side}`,
     r.strike.toFixed(2),
     r.limitPrice.toFixed(2),
   ];
@@ -511,6 +526,37 @@ function applyStrikeFilterKind(row: PortfolioRow, kind: StrikeFilterKind): Portf
 }
 
 // --- UI subcomponents ---
+
+function OptionTypeCell({
+  optionSide,
+  theme: t,
+  tableTdStyle,
+}: {
+  optionSide: OptionSide;
+  theme: Theme;
+  tableTdStyle: React.CSSProperties;
+}) {
+  const { putCall, side, isWrite } = describeOptionSide(optionSide);
+  return (
+    <td style={{ ...tableTdStyle, color: t.colors.text }}>
+      <div style={{ whiteSpace: "nowrap", lineHeight: 1.3 }}>{putCall}</div>
+      <div
+        style={{
+          fontSize: "0.68rem",
+          fontWeight: 700,
+          letterSpacing: "0.04em",
+          textTransform: "uppercase",
+          color: isWrite ? t.colors.success : t.colors.danger,
+          lineHeight: 1.25,
+          marginTop: 2,
+        }}
+        title={isWrite ? "Write (sell)" : "Buy (long)"}
+      >
+        {side}
+      </div>
+    </td>
+  );
+}
 
 type HelpTooltipProps = {
   theme: Theme;
@@ -1830,6 +1876,7 @@ export function OptionsOptimizer({ theme: t, sidebarWidth = SIDEBAR_WIDTH }: Opt
               <p style={{ fontWeight: 700, marginBottom: t.spacing(1), color: t.colors.primary }}>Understanding the columns</p>
               <ul style={{ margin: 0, marginBottom: t.spacing(3), paddingLeft: t.spacing(5) }}>
                 <li><strong>1M Return</strong> — ~1-month total return: baseline close from daily history vs current price from the equity quote at request time (directional context for ranking).</li>
+                <li><strong>Type</strong> — put or call, with Write (sell) or Buy (long) underneath. Same language as the screener; open vs close is not shown here.</li>
                 <li><strong>Moneyness</strong> — strike ÷ current spot × 100 (same quote snapshot as the run). Below 100% is typically OTM for puts; above 100% is typically OTM for calls. At-the-money is near 100%.</li>
                 <li><strong>Limit Px</strong> — midpoint of the Schwab bid/ask. This is your target fill price; real fills may differ.</li>
                 <li><strong>Ann. Yield</strong> — annualized yield based on strike notional (see ranking explainer). Hover the column header for period vs annualized and why long premium shows negative yield.</li>
@@ -2866,7 +2913,14 @@ export function OptionsOptimizer({ theme: t, sidebarWidth = SIDEBAR_WIDTH }: Opt
                     <th style={tableThStyle}>Rank</th>
                     <th style={tableThStyle}>Ticker</th>
                     <SortableOptimizerTh theme={t} sortKey="maturity" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Maturity" textAlign="center" cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
-                    <th style={tableThStyle}>Type</th>
+                    <th style={tableThStyle}>
+                      <HelpTooltip
+                        theme={t}
+                        text="Put or call, plus whether the leg is a write (sell) or a buy (long). Open vs close is not shown here."
+                      >
+                        <span style={{ cursor: "help" }}>Type</span>
+                      </HelpTooltip>
+                    </th>
                     <SortableOptimizerTh theme={t} sortKey="strike" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Strike" textAlign="center" cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
                     <SortableOptimizerTh theme={t} sortKey="moneyness" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Moneyness" textAlign="center" cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
                     <SortableOptimizerTh theme={t} sortKey="limitPx" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Limit" textAlign="center" cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
@@ -2924,7 +2978,7 @@ export function OptionsOptimizer({ theme: t, sidebarWidth = SIDEBAR_WIDTH }: Opt
                           {r.trade.daysToMaturity} DTE
                         </div>
                       </td>
-                      <td style={{ ...tableTdStyle, color: t.colors.text }}>{r.trade.optionSide.startsWith("PUT") ? "Put" : "Call"}</td>
+                      <OptionTypeCell optionSide={r.trade.optionSide} theme={t} tableTdStyle={tableTdStyle} />
                       <td style={{ ...tableNumTdStyle, fontWeight: 700 }}>{formatPrice(r.strike)}</td>
                       <td style={{ ...tableNumTdStyle, color: (() => { const m = r.trade.moneynessPct; if (!Number.isFinite(m)) return t.colors.textMuted; const isPut = r.trade.optionSide.startsWith("PUT"); const otm = isPut ? m < 100 : m > 100; return otm ? t.colors.success : t.colors.danger; })(), fontWeight: 700 }}>{Number.isFinite(r.trade.moneynessPct) ? `${r.trade.moneynessPct.toFixed(1)}%` : "—"}</td>
                       <td style={tableNumTdStyle}>
