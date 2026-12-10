@@ -127,7 +127,29 @@ src/
 | `sheetQuote` | `_handlers/sheetQuote.ts` | Google Sheets `SCHWAB_OPT()` |
 | `sheetStock` | `_handlers/sheetStock.ts` | Google Sheets `SCHWAB_STOCK()` |
 
-**Other routes:** `api/agent.ts`, `api/sourcing.ts`, `api/site-password.ts`, `api/schwab-auth-callback.ts`, `api/addepar-assignment-check.ts`.
+**Other routes:** `api/agent.ts`, `api/sourcing.ts`, `api/site-password.ts`, `api/schwab-auth-callback.ts`, `api/addepar-assignment-check.ts`, `api/mcp.ts`.
+
+---
+
+## Claude market-data connector
+
+Read-only MCP endpoint so a normal Claude chat (Pro, Max, or another paid plan) can pull Schwab quotes, option expirations, one option expiration, and price history. It uses the same Supabase token row and `getValidAccessToken` refresh as the rest of the Hub. No account, position, balance, or order tools.
+
+**URL:** `https://therpghub.vercel.app/api/mcp` (Streamable HTTP, stateless, JSON responses).
+
+**Auth:** `Authorization: Bearer <MCP_API_KEY>`. Set `MCP_API_KEY` in Vercel. Requests without that header get 401. The Schwab refresh token stays on the server.
+
+**Tools:** `get_quote`, `get_option_expirations`, `get_option_chain`, `get_price_history`. A chain call is one expiration. With no strike window it asks Schwab for strikes near the money (default 10 above and below). `min_strike` / `max_strike` fetch that expiration and return at most 60 contracts. `iv` is a percent. `otm_pct` is positive when the strike is out of the money.
+
+**Add it in Claude:** Customize → Connectors → Add custom connector. Paste the URL. Sign-in method: API key, sent as `Authorization: Bearer`. Turn the connector on per chat with the + button.
+
+**Test locally** (API routes do not run under `npm run dev`; use a deployed URL, or `vercel dev`):
+
+```powershell
+npx @modelcontextprotocol/inspector
+```
+
+Point the inspector at `https://therpghub.vercel.app/api/mcp` and set the bearer token to the same `MCP_API_KEY`. If Schwab's refresh token has lapsed, tools return "Schwab token expired, re-authorize in the web app."
 
 **Sourcing API** (`POST /api/sourcing`, body `{ action: "form4_scan", days, minValueUsd, maxFilingsToParse }`):
 - Handler: `api/sourcing.ts` → `api/_edgar-utils.ts` (`scanForm4Sales`)
@@ -236,7 +258,7 @@ Two modes on the same page (header toggle: **Leg Finder** | **Collar**). Switchi
 **Client** (`.env`, `VITE_` prefix, exposed to browser):
 - `VITE_SCHWAB_API_BASE` — optional; defaults to `https://therpghub.vercel.app`
 
-**Server** (Vercel env only): `SUPABASE_SERVICE_ROLE_KEY`, `SCHWAB_CLIENT_*`, `ANTHROPIC_API_KEY`, `OPENFIGI_API_KEY`, `SEC_EDGAR_USER_AGENT`, `SHEET_KEY` (optional — locks sheet endpoints), Addepar keys, etc. See `.env.example`.
+**Server** (Vercel env only): `SUPABASE_SERVICE_ROLE_KEY`, `SCHWAB_CLIENT_*`, `MCP_API_KEY` (Claude connector bearer token), `ANTHROPIC_API_KEY`, `OPENFIGI_API_KEY`, `SEC_EDGAR_USER_AGENT`, `SHEET_KEY` (optional — locks sheet endpoints), Addepar keys, etc. See `.env.example`.
 
 **Deploy:** Push to `main` → Vercel builds frontend + API together. Local `npm run dev` only serves the UI; API changes require deploy (or `vercel dev`) to take effect.
 

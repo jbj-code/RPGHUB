@@ -200,6 +200,15 @@ function executablePrice(bid: number, ask: number, isBuy: boolean): number | nul
   return bid > 0 ? bid : null;
 }
 
+/** Put = strike ÷ spot; call = spot ÷ strike. Under 100% is always OTM. */
+function otmOrientedMoneynessPct(strike: number, spot: number, isPut: boolean): number {
+  if (!Number.isFinite(strike) || !Number.isFinite(spot) || strike <= 0 || spot <= 0) {
+    return Number.NaN;
+  }
+  const ratio = isPut ? strike / spot : spot / strike;
+  return Math.round(ratio * 10000) / 100;
+}
+
 function otmPercentForSpec(spec: {
   strike: number;
   currentPrice: number;
@@ -759,8 +768,11 @@ export async function handler(req: any, res: any): Promise<void> {
         spec.daysToMaturity > 0
           ? yieldAtCurrentPrice * (365 / spec.daysToMaturity)
           : 0;
-      // Standard ratio moneyness: strike ÷ spot × 100 (e.g. 90 = strike 10% below spot, 110 = 10% above).
-      const moneynessPct = (spec.strike / spec.currentPrice) * 100;
+      const moneynessPct = otmOrientedMoneynessPct(
+        spec.strike,
+        spec.currentPrice,
+        spec.type === "P"
+      );
 
       const trade: OptionsTrade = {
         id: makeId(),
@@ -769,7 +781,7 @@ export async function handler(req: any, res: any): Promise<void> {
         daysToMaturity: spec.daysToMaturity,
         strikePrice: spec.strike,
         currentPrice: spec.currentPrice,
-        moneynessPct: Math.round(moneynessPct * 100) / 100,
+        moneynessPct: Number.isFinite(moneynessPct) ? moneynessPct : 0,
         optionSide: optionSideFromRow(row),
         pctOffBid: 0,
         optionLimitPrice,

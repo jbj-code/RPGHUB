@@ -22,6 +22,7 @@ import { SIDEBAR_WIDTH } from "../components/NavBar";
 import { SCHWAB_API_BASE } from "../constants";
 import { PayoffPanel } from "../components/options/PayoffPanel";
 import type { PayoffLegInput } from "../lib/payoff";
+import { moneynessKind, otmOrientedMoneynessPct } from "../lib/moneyness";
 
 // --- Types & exports ---
 
@@ -46,6 +47,7 @@ export type OptionsTrade = {
   daysToMaturity: number;
   strikePrice: number;
   currentPrice: number;
+  /** OTM-oriented: puts = strike÷spot, calls = spot÷strike. Under 100% is always OTM. */
   moneynessPct: number;
   optionSide: OptionSide;
   pctOffBid: number;
@@ -227,7 +229,7 @@ function collarLegToTrade(r: CollarResult, side: "put" | "call", contracts: numb
     daysToMaturity: r.daysToMaturity,
     strikePrice: strike,
     currentPrice: r.spot,
-    moneynessPct: Math.round((strike / r.spot) * 10000) / 100,
+    moneynessPct: otmOrientedMoneynessPct(strike, r.spot, isPut),
     optionSide: isPut ? "PUT - BUY to OPEN" : "CALL - SELL to OPEN",
     pctOffBid: 0,
     optionLimitPrice: leg.mid,
@@ -314,8 +316,12 @@ type OptimizerTableSortState =
   | { phase: "asc" | "desc"; key: OptimizerTableSortKey };
 
 function getMoneynessPctForSort(r: RankedResult): number | null {
-  const m = r.trade.moneynessPct;
-  return typeof m === "number" && Number.isFinite(m) ? m : null;
+  const m = otmOrientedMoneynessPct(
+    r.strike ?? r.trade.strikePrice,
+    r.trade.currentPrice,
+    r.trade.optionSide.startsWith("PUT")
+  );
+  return Number.isFinite(m) ? m : null;
 }
 
 function getMaturitySortValue(r: RankedResult): number {
@@ -558,6 +564,46 @@ function OptionTypeCell({
   );
 }
 
+function MoneynessCell({
+  strike,
+  spot,
+  isPut,
+  theme: t,
+  tableNumTdStyle,
+}: {
+  strike: number;
+  spot: number;
+  isPut: boolean;
+  theme: Theme;
+  tableNumTdStyle: React.CSSProperties;
+}) {
+  const pct = otmOrientedMoneynessPct(strike, spot, isPut);
+  const kind = moneynessKind(pct);
+  const color =
+    kind === "OTM" ? t.colors.success : kind === "ITM" ? t.colors.danger : t.colors.textMuted;
+  return (
+    <td style={{ ...tableNumTdStyle, color, fontWeight: 700 }}>
+      <div style={{ whiteSpace: "nowrap", lineHeight: 1.3 }}>
+        {Number.isFinite(pct) ? `${pct.toFixed(1)}%` : "—"}
+      </div>
+      {kind && (
+        <div
+          style={{
+            fontSize: "0.68rem",
+            fontWeight: 700,
+            letterSpacing: "0.04em",
+            textTransform: "uppercase",
+            lineHeight: 1.25,
+            marginTop: 2,
+          }}
+        >
+          {kind}
+        </div>
+      )}
+    </td>
+  );
+}
+
 type HelpTooltipProps = {
   theme: Theme;
   text: ReactNode;
@@ -624,6 +670,14 @@ const periodYieldHeaderHelp: ReactNode = (
     <strong>Yield</strong> is the raw return on strike notional for this trade's actual holding period (premium ÷
     capital at risk) — not annualized. <strong>Ann. Yield</strong> extrapolates this to a 365-day basis so trades with
     different expiries can be compared apples-to-apples.
+  </div>
+);
+
+/** Static copy for Options Optimizer “Moneyness” header (hover label to open). */
+const moneynessHeaderHelp: ReactNode = (
+  <div style={{ lineHeight: 1.45 }}>
+    <strong>Under 100% is always OTM</strong>, for puts and calls, buy or write. Puts use strike ÷ spot; calls
+    use spot ÷ strike. 100% is ATM; above 100% is ITM.
   </div>
 );
 
@@ -1449,7 +1503,18 @@ export function OptionsOptimizer({ theme: t, sidebarWidth = SIDEBAR_WIDTH }: Opt
   }, [queryContracts]);
 
   const addToTradeList = useCallback((result: RankedResult) => {
-    const trade = { ...result.trade, id: makeId(), sourceResultId: result.trade.id };
+    const isPut = result.trade.optionSide.startsWith("PUT");
+    const moneynessPct = otmOrientedMoneynessPct(
+      result.strike ?? result.trade.strikePrice,
+      result.trade.currentPrice,
+      isPut
+    );
+    const trade = {
+      ...result.trade,
+      id: makeId(),
+      sourceResultId: result.trade.id,
+      moneynessPct: Number.isFinite(moneynessPct) ? moneynessPct : result.trade.moneynessPct,
+    };
     setTrades((prev) => [...prev, trade]);
     setTradeListPanelOpen(true);
   }, []);
@@ -1877,7 +1942,7 @@ export function OptionsOptimizer({ theme: t, sidebarWidth = SIDEBAR_WIDTH }: Opt
               <ul style={{ margin: 0, marginBottom: t.spacing(3), paddingLeft: t.spacing(5) }}>
                 <li><strong>1M Return</strong> — ~1-month total return: baseline close from daily history vs current price from the equity quote at request time (directional context for ranking).</li>
                 <li><strong>Type</strong> — put or call, with Write (sell) or Buy (long) underneath. Same language as the screener; open vs close is not shown here.</li>
-                <li><strong>Moneyness</strong> — strike ÷ current spot × 100 (same quote snapshot as the run). Below 100% is typically OTM for puts; above 100% is typically OTM for calls. At-the-money is near 100%.</li>
+                <li><strong>Moneyness</strong> — OTM-oriented so under 100% is always out of the money, for puts and calls, buy or write. Puts: strike ÷ spot. Calls: spot ÷ strike. ATM is 100%; above 100% is ITM.</li>
                 <li><strong>Limit Px</strong> — midpoint of the Schwab bid/ask. This is your target fill price; real fills may differ.</li>
                 <li><strong>Ann. Yield</strong> — annualized yield based on strike notional (see ranking explainer). Hover the column header for period vs annualized and why long premium shows negative yield.</li>
                 <li><strong>PoP</strong> — probability the option expires worthless (you keep the full premium). Derived from delta: higher is better for short options.</li>
@@ -2922,7 +2987,7 @@ export function OptionsOptimizer({ theme: t, sidebarWidth = SIDEBAR_WIDTH }: Opt
                       </HelpTooltip>
                     </th>
                     <SortableOptimizerTh theme={t} sortKey="strike" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Strike" textAlign="center" cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
-                    <SortableOptimizerTh theme={t} sortKey="moneyness" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Moneyness" textAlign="center" cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
+                    <SortableOptimizerTh theme={t} sortKey="moneyness" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Moneyness" textAlign="center" labelHelp={moneynessHeaderHelp} labelHelpMaxWidth={320} cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
                     <SortableOptimizerTh theme={t} sortKey="limitPx" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Limit" textAlign="center" cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
                     <SortableOptimizerTh theme={t} sortKey="periodYield" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Yield" textAlign="center" labelHelp={periodYieldHeaderHelp} labelHelpMaxWidth={320} cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
                     <SortableOptimizerTh theme={t} sortKey="annYield" tableSort={optimizerTableSort} onCycle={cycleOptimizerTableSort} label="Ann. Yield" textAlign="center" labelHelp={annYieldHeaderHelp} labelHelpMaxWidth={340} cellPadding={tableCellPadding} thStyle={{ whiteSpace: "nowrap", verticalAlign: "middle" }} />
@@ -2980,7 +3045,13 @@ export function OptionsOptimizer({ theme: t, sidebarWidth = SIDEBAR_WIDTH }: Opt
                       </td>
                       <OptionTypeCell optionSide={r.trade.optionSide} theme={t} tableTdStyle={tableTdStyle} />
                       <td style={{ ...tableNumTdStyle, fontWeight: 700 }}>{formatPrice(r.strike)}</td>
-                      <td style={{ ...tableNumTdStyle, color: (() => { const m = r.trade.moneynessPct; if (!Number.isFinite(m)) return t.colors.textMuted; const isPut = r.trade.optionSide.startsWith("PUT"); const otm = isPut ? m < 100 : m > 100; return otm ? t.colors.success : t.colors.danger; })(), fontWeight: 700 }}>{Number.isFinite(r.trade.moneynessPct) ? `${r.trade.moneynessPct.toFixed(1)}%` : "—"}</td>
+                      <MoneynessCell
+                        strike={r.strike}
+                        spot={r.trade.currentPrice}
+                        isPut={r.trade.optionSide.startsWith("PUT")}
+                        theme={t}
+                        tableNumTdStyle={tableNumTdStyle}
+                      />
                       <td style={tableNumTdStyle}>
                         <div style={{ fontWeight: 700, lineHeight: 1.3 }}>${r.limitPrice.toFixed(2)}</div>
                         <div style={{ fontSize: "0.72rem", color: t.colors.textMuted, lineHeight: 1.25, marginTop: 2, whiteSpace: "nowrap" }}>
@@ -3540,6 +3611,12 @@ export function OptionsOptimizer({ theme: t, sidebarWidth = SIDEBAR_WIDTH }: Opt
             )}
             {trades.map((tr) => {
               const isExpanded = expandedTradeId === tr.id;
+              const tradeMoneynessPct = otmOrientedMoneynessPct(
+                tr.strikePrice,
+                tr.currentPrice,
+                tr.optionSide.startsWith("PUT")
+              );
+              const tradeMoneynessKind = moneynessKind(tradeMoneynessPct);
               return (
                 <div
                   key={tr.id}
@@ -3602,7 +3679,26 @@ export function OptionsOptimizer({ theme: t, sidebarWidth = SIDEBAR_WIDTH }: Opt
                         <div><div style={labelStyle}>Limit Px</div><div style={{ fontSize: "0.8rem", fontWeight: 700, color: t.colors.primary }}>${tr.optionLimitPrice.toFixed(2)}</div></div>
                         <div><div style={labelStyle}>Bid / Ask</div><div style={{ fontSize: "0.8rem", color: t.colors.text }}>${tr.currentBid.toFixed(2)} / ${tr.currentAsk.toFixed(2)}</div></div>
                         <div><div style={labelStyle}>Contracts</div><div style={{ fontSize: "0.8rem", color: t.colors.text }}>{tr.contracts.toLocaleString()}</div></div>
-                        <div><div style={labelStyle}>Moneyness</div><div style={{ fontSize: "0.8rem", color: t.colors.text }}>{Number.isFinite(tr.moneynessPct) ? `${tr.moneynessPct.toFixed(2)}%` : "—"}</div></div>
+                        <div>
+                          <div style={labelStyle}>Moneyness</div>
+                          <div
+                            style={{
+                              fontSize: "0.8rem",
+                              color:
+                                tradeMoneynessKind === "OTM"
+                                  ? t.colors.success
+                                  : tradeMoneynessKind === "ITM"
+                                    ? t.colors.danger
+                                    : t.colors.text,
+                            }}
+                          >
+                            {!Number.isFinite(tradeMoneynessPct)
+                              ? "—"
+                              : tradeMoneynessKind
+                                ? `${tradeMoneynessPct.toFixed(2)}% ${tradeMoneynessKind}`
+                                : `${tradeMoneynessPct.toFixed(2)}%`}
+                          </div>
+                        </div>
                         <div><div style={labelStyle}>Yield</div><div style={{ fontSize: "0.8rem", color: t.colors.text }}>{tr.yieldAtCurrentPrice}%</div></div>
                         <div><div style={labelStyle}>Notional</div><div style={{ fontSize: "0.8rem", color: t.colors.text }}>{formatNotionalCompact(tr.valueOfSharesAtStrike)}</div></div>
                         {tr.figi && (
